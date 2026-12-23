@@ -13,7 +13,12 @@
       "PowerShell(git commit)",
       "PowerShell(git commit *)",
       "PowerShell(git push)",
-      "PowerShell(git push *)"
+      "PowerShell(git push *)",
+      "Edit(./docs/design.md)",
+      "Edit(./tests/acceptance/**)",
+      "Edit(./tests/db/**)",
+      "Edit(./tests/conftest.py)",
+      "Edit(./.claude/settings.json)"
     ]
   }
 }
