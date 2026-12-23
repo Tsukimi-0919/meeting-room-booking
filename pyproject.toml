@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "booking-app"
+version = "0.1.0"
+description = "会議室予約アプリ（設計書：docs/design.md）"
+requires-python = ">=3.12"
+# 使うライブラリは設計書 11章のものだけ
+dependencies = [
+    "Flask>=3.0",
+    "Flask-WTF>=1.2",
+    "psycopg[binary]>=3.1",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
