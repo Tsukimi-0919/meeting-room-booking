@@ -1,15 +1,17 @@
 """予約・変更・取り消しの処理。
 
-今あるのは、二重予約を防ぐ処理（設計書 4章・8章）だけ。
+今あるのは、次の2つ：
+- 二重予約を防ぐ処理（設計書 4章・8章）：book と change
+- 予約を作るときの決まり（7章・8章・12章・9.2）：book だけ。判定は rules.py にある
 
-まだ守れていない決まり（次の作業で作る。それまで画面から呼ばないこと）：
-- 権限（6章・9.1）：actor_id を確かめていないので、change と cancel は誰の予約でも操作できる。
+change と cancel がまだ守れていない決まり（次の作業で作る。それまで、この2つは画面から呼ばないこと）：
+- 権限（6章・9.1）：actor_id を確かめていないので、誰の予約でも操作できる。
   一般の利用者による部屋の変更も断らない
-- 時間の決まり（7章・12章・9.2）：clock を使っていない。過去の開始時刻、会議中の取り消し・
-  開始時刻や部屋の変更、終わった予約の操作、今より前への短縮、30分単位でない時刻、
-  日をまたぐ予約を断らない。終了が開始以前のときは、DB のエラーがそのまま出る
+- 時間の決まり（7章・8章・12章・9.2）：clock を使っていない。過去への開始時刻の変更、会議中の
+  取り消し・開始時刻や部屋の変更、終わった予約の操作、今より前への短縮、30分単位でない時刻への変更、
+  日をまたぐ変更を断らない。変更後の終了が開始以前のときは、DB のエラーがそのまま出る
 - 取り消し済みの予約の変更（7章・9.2）：断らない（「予約中」に戻ることはない）
-- 件名・理由の空や空白だけの入力（12章・9.2）：断らない
+- 変更するときの件名と、管理者の理由の、空や空白だけの入力（12章・9.2）：断らない
 - 管理者の理由と操作の記録（5章・9.2）：reason は受け取るだけで、必須にも記録もしていない
 
 共通の約束：
@@ -32,6 +34,7 @@ from psycopg.errors import ExclusionViolation
 
 from booking_app.clock import Clock
 from booking_app.errors import BookingError, SlotTakenError
+from booking_app.rules import check_new_booking
 
 _SLOT_TAKEN = "その時間は埋まっています"
 
@@ -48,11 +51,14 @@ def book(
 ) -> int:
     """予約を作り、その予約の ID を返す。予約した人は actor_id 本人になる。
 
+    予約を作るときの決まりを破っていれば、その理由のエラー（errors.py）を出す。
     重なる予約があれば SlotTakenError を出す。
     """
     try:
         with conn.transaction():
             _lock_rooms(conn, {room_id})
+            # 現在時刻は、ロックした後に1度だけ読む。待っている間に開始時刻を過ぎることがあるため
+            check_new_booking(now=clock.now(), start_at=start_at, end_at=end_at, title=title)
             _ensure_free(conn, room_id, start_at, end_at)
             row = conn.execute(
                 """
