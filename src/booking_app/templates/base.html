@@ -6,6 +6,19 @@
 </head>
 <body>
 <h1>会議室予約</h1>
+{% if user_name %}
+<p>ログイン中：{{ user_name }}</p>
+<p>
+  <a href="{{ url_for('show_day') }}">空き状況</a>
+  <a href="{{ url_for('my_bookings') }}">自分の予約</a>
+</p>
+<form method="post" action="{{ url_for('log_out') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button>ログアウト</button>
+</form>
+{% endif %}
+{% if notices %}<div role="status">{% for notice in notices %}<p>{{ notice }}</p>{% endfor %}</div>{% endif %}
+{% if errors %}<div role="alert">{% for error in errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
 {% block body %}{% endblock %}
 </body>
 </html>

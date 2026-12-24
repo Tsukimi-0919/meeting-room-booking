@@ -1,14 +1,6 @@
 {% extends "base.html" %}
-{% macro time_select(name, times) %}
-<select name="{{ name }}">
-{% for t in times %}<option value="{{ t }}"{% if form.get(name) == t %} selected{% endif %}>{{ t }}</option>
-{% endfor %}</select>
-{% endmacro %}
+{% from "_parts.html" import room_select, slot_table, time_select %}
 {% block body %}
-<p>ログイン中：{{ user_name }}</p>
-{% if notices %}<div role="status">{% for notice in notices %}<p>{{ notice }}</p>{% endfor %}</div>{% endif %}
-{% if errors %}<div role="alert">{% for error in errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
-
 <h2>{{ day.isoformat() }} の空き状況</h2>
 <p>
   <a href="{{ url_for('show_day', date=previous_day.isoformat()) }}">前の日</a>
@@ -24,21 +16,12 @@
 <form method="post" action="{{ url_for('create_booking') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="date" value="{{ day.isoformat() }}">
-  <p><label>会議室 <select name="room_id">
-  {% for id, name in rooms %}<option value="{{ id }}"{% if form.get("room_id") == id|string %} selected{% endif %}>{{ name }}</option>
-  {% endfor %}</select></label></p>
-  <p><label>開始 {{ time_select("start_time", start_times) }}</label></p>
-  <p><label>終了 {{ time_select("end_time", end_times) }}</label></p>
+  <p><label>会議室 {{ room_select(rooms, form.get("room_id")) }}</label></p>
+  <p><label>開始 {{ time_select("start_time", start_times, form.get("start_time")) }}</label></p>
+  <p><label>終了 {{ time_select("end_time", end_times, form.get("end_time")) }}</label></p>
   <p><label>件名 <input name="title" value="{{ form.get('title', '') }}"></label></p>
   <p><button>予約する</button></p>
 </form>
 
-<table border="1">
-<tr><th>開始</th>{% for _, name in rooms %}<th>{{ name }}</th>{% endfor %}</tr>
-{% for start, cells in rows %}
-<tr><th>{{ start }}</th>
-{% for room_id, is_mine in cells %}<td data-room-id="{{ room_id }}" data-date="{{ day.isoformat() }}" data-start="{{ start }}" data-status="{{ 'free' if is_mine is none else 'taken' }}">{{ "空き" if is_mine is none else "あなたの予約" if is_mine else "予約あり" }}</td>
-{% endfor %}</tr>
-{% endfor %}
-</table>
+{{ slot_table(day, rooms, rows) }}
 {% endblock %}

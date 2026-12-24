@@ -1,0 +1,33 @@
+{# 空き状況と予約の画面の両方で使う部品 #}
+
+{% macro room_select(rooms, selected) %}
+<select name="room_id">
+{% for id, name in rooms %}<option value="{{ id }}"{% if selected == id|string %} selected{% endif %}>{{ name }}</option>
+{% endfor %}</select>
+{% endmacro %}
+
+{% macro time_select(name, times, selected) %}
+<select name="{{ name }}">
+{% for t in times %}<option value="{{ t }}"{% if selected == t %} selected{% endif %}>{{ t }}</option>
+{% endfor %}</select>
+{% endmacro %}
+
+{% macro slot_table(day, rooms, rows) %}
+<table border="1">
+<tr><th>開始</th>{% for _, name in rooms %}<th>{{ name }}</th>{% endfor %}</tr>
+{% for start, cells in rows %}
+<tr><th>{{ start }}</th>
+{% for cell in cells %}<td data-room-id="{{ cell.room_id }}" data-date="{{ day.isoformat() }}" data-start="{{ start }}" data-status="{{ 'taken' if cell.taken else 'free' }}">
+{%- if cell.own_booking_id is not none %}<a href="{{ url_for('show_booking', booking_id=cell.own_booking_id) }}">あなたの予約</a>
+{%- elif cell.taken %}予約あり
+{%- else %}空き
+{%- endif %}</td>
+{% endfor %}</tr>
+{% endfor %}
+</table>
+{% endmacro %}
+
+{% macro booking_summary(booking) %}
+{{ booking.room_name }} {{ booking.date }} {{ booking.start_time }}〜{{ booking.end_time }} {{ booking.title }}
+<span data-state="{{ booking.state }}">{{ booking.state_label }}</span>
+{% endmacro %}

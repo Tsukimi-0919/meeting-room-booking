@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_parts.html" import booking_summary, room_select, slot_table, time_select %}
+{# ここで操作を隠すのは見せ方だけ。できるかどうかは、送られたときに service.py が判定する #}
+{% set upcoming = booking.state == "upcoming" %}
+{% block body %}
+<h2>予約</h2>
+<p>{{ booking_summary(booking) }}</p>
+
+{% if upcoming or booking.state == "in_progress" %}
+<h2>変更する</h2>
+<form method="post" action="{{ url_for('change_booking', booking_id=booking.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if upcoming %}
+  <p><label>会議室 {{ room_select(rooms, form.room_id) }}</label></p>
+  <p><label>日付 <input type="date" name="date" value="{{ form.date }}" required></label></p>
+  <p><label>開始 {{ time_select("start_time", start_times, form.start_time) }}</label></p>
+  {% endif %}
+  <p><label>終了 {{ time_select("end_time", end_times, form.end_time) }}</label></p>
+  <p><label>件名 <input name="title" value="{{ form.title }}"></label></p>
+  <p><button>変更する</button></p>
+</form>
+{% endif %}
+
+{% if upcoming %}
+<p><a href="{{ url_for('confirm_cancel', booking_id=booking.id) }}">この予約を取り消す</a></p>
+{% endif %}
+
+{% if slots %}
+<h2>{{ slots.day.isoformat() }} の空き状況</h2>
+{{ slot_table(slots.day, slots.rooms, slots.rows) }}
+{% endif %}
+{% endblock %}

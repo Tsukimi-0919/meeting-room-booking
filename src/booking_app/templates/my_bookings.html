@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% from "_parts.html" import booking_summary %}
+{% block body %}
+<h2>自分の予約</h2>
+{% if bookings %}
+<ul>
+{% for booking in bookings %}<li data-booking-id="{{ booking.id }}">
+{{ booking_summary(booking) }}
+<a href="{{ url_for('show_booking', booking_id=booking.id) }}">予約の画面を開く</a>
+</li>
+{% endfor %}</ul>
+{% else %}
+<p>予約はありません</p>
+{% endif %}
+{% endblock %}

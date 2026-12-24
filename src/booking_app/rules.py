@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from enum import StrEnum
 
 from booking_app.clock import JST
 from booking_app.errors import (
@@ -38,6 +39,28 @@ class BookingContent:
     title: str
 
 
+class BookingState(StrEnum):
+    """今の時刻から見た、予約の状態。DB には「予約中」と「取り消し済み」しか残さない（7章）。"""
+
+    UPCOMING = "upcoming"  # 開始前
+    IN_PROGRESS = "in_progress"  # 会議中
+    ENDED = "ended"  # 終わった
+    CANCELLED = "cancelled"  # 取り消し済み
+
+
+def booking_state(
+    *, now: datetime, cancelled: bool, start_at: datetime, end_at: datetime
+) -> BookingState:
+    """開始時刻ちょうどからを「会議中」、終了時刻ちょうどからを「終わった」とする（7章）。"""
+    if cancelled:
+        return BookingState.CANCELLED
+    if end_at <= now:
+        return BookingState.ENDED
+    if start_at <= now:
+        return BookingState.IN_PROGRESS
+    return BookingState.UPCOMING
+
+
 def check_new_booking(*, now: datetime, start_at: datetime, end_at: datetime, title: str) -> None:
     """予約を作るときの決まりを調べ、破っていれば、その理由のエラーを出す。
 
@@ -56,13 +79,15 @@ def check_change(
     before と同じ値の項目は「変えていない」とみなし、その項目の決まりは調べない。
     ただし、取り消し済みの予約と終わった予約は、すべて同じ値でも断る。
     """
-    _check_not_cancelled(cancelled)
-    _check_not_ended(now, before.end_at)
+    state = booking_state(
+        now=now, cancelled=cancelled, start_at=before.start_at, end_at=before.end_at
+    )
+    _check_not_cancelled_or_ended(state)
 
     start_changed = after.start_at != before.start_at
     end_changed = after.end_at != before.end_at
 
-    if _has_started(now, before.start_at):
+    if state is BookingState.IN_PROGRESS:
         if start_changed:
             raise BookingInProgressError("会議中の予約は、開始時刻を変更できません")
         if after.room_id != before.room_id:
@@ -79,25 +104,16 @@ def check_change(
 
 def check_cancel(*, now: datetime, cancelled: bool, start_at: datetime, end_at: datetime) -> None:
     """予約を取り消すときの決まりを調べ、破っていれば、その理由のエラーを出す。"""
-    _check_not_cancelled(cancelled)
-    _check_not_ended(now, end_at)
-    if _has_started(now, start_at):
+    state = booking_state(now=now, cancelled=cancelled, start_at=start_at, end_at=end_at)
+    _check_not_cancelled_or_ended(state)
+    if state is BookingState.IN_PROGRESS:
         raise BookingInProgressError("会議中の予約は、取り消せません")
 
 
-def _has_started(now: datetime, start_at: datetime) -> bool:
-    # 開始時刻ちょうどからを「会議中」とする（7章）
-    return start_at <= now
-
-
-def _check_not_cancelled(cancelled: bool) -> None:
-    if cancelled:
+def _check_not_cancelled_or_ended(state: BookingState) -> None:
+    if state is BookingState.CANCELLED:
         raise BookingCancelledError("この予約は、取り消し済みです")
-
-
-def _check_not_ended(now: datetime, end_at: datetime) -> None:
-    # 終了時刻ちょうどからを「終わった」とする（7章）
-    if end_at <= now:
+    if state is BookingState.ENDED:
         raise BookingEndedError("この予約は、もう終わっています")
 
 

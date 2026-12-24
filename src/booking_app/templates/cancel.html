@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% from "_parts.html" import booking_summary %}
+{% block body %}
+<h2>予約の取り消し</h2>
+<p>{{ booking_summary(booking) }}</p>
+<p>この予約を取り消しますか。取り消すと、元には戻せません。</p>
+<form method="post" action="{{ url_for('cancel_booking', booking_id=booking.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button>取り消す</button>
+</form>
+<p><a href="{{ url_for('show_booking', booking_id=booking.id) }}">取り消さずに戻る</a></p>
+{% endblock %}
