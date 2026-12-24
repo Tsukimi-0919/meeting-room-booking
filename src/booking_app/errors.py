@@ -7,3 +7,23 @@ class BookingError(Exception):
 
 class SlotTakenError(BookingError):
     """同じ部屋・同じ時間に、予約中の予約がある（「埋まっています」）。"""
+
+
+class StartInPastError(BookingError):
+    """開始時刻が、現在時刻より過去（7章）。"""
+
+
+class NotHalfHourUnitError(BookingError):
+    """開始か終了が、30分単位の時刻でない（8章）。"""
+
+
+class EndNotAfterStartError(BookingError):
+    """終了が、開始と同じか、開始より前（8章「最短は30分」）。"""
+
+
+class CrossesDayError(BookingError):
+    """日本時間で日をまたいでいる（12章）。24:00 終了は同じ日として扱う。"""
+
+
+class BlankTitleError(BookingError):
+    """件名が空、または空白だけ（12章）。"""
