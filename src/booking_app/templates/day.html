@@ -6,6 +6,7 @@
 {% endmacro %}
 {% block body %}
 <p>ログイン中：{{ user_name }}</p>
+{% if notices %}<div role="status">{% for notice in notices %}<p>{{ notice }}</p>{% endfor %}</div>{% endif %}
 {% if errors %}<div role="alert">{% for error in errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
 
 <h2>{{ day.isoformat() }} の空き状況</h2>
@@ -36,7 +37,7 @@
 <tr><th>開始</th>{% for _, name in rooms %}<th>{{ name }}</th>{% endfor %}</tr>
 {% for start, cells in rows %}
 <tr><th>{{ start }}</th>
-{% for room_id, taken in cells %}<td data-room-id="{{ room_id }}" data-date="{{ day.isoformat() }}" data-start="{{ start }}" data-status="{{ 'taken' if taken else 'free' }}">{{ "予約あり" if taken else "空き" }}</td>
+{% for room_id, is_mine in cells %}<td data-room-id="{{ room_id }}" data-date="{{ day.isoformat() }}" data-start="{{ start }}" data-status="{{ 'free' if is_mine is none else 'taken' }}">{{ "空き" if is_mine is none else "あなたの予約" if is_mine else "予約あり" }}</td>
 {% endfor %}</tr>
 {% endfor %}
 </table>

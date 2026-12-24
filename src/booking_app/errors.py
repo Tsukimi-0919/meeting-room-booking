@@ -10,7 +10,7 @@ class SlotTakenError(BookingError):
 
 
 class StartInPastError(BookingError):
-    """開始時刻が、現在時刻より過去（7章）。"""
+    """開始時刻の枠が、もう終わっている（7章）。今やっている枠なら、開始時刻を過ぎていても断らない。"""
 
 
 class NotHalfHourUnitError(BookingError):

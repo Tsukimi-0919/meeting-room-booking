@@ -1,7 +1,8 @@
 """画面：ログイン・1日の空き状況・予約の作成。
 
 - 誰の操作かは、ログイン情報（セッション）だけから決める。送られてきた利用者の番号は見ない（設計書 6章）
-- 空き状況は、DB から部屋と時刻だけを読む。名前や件名は、そもそも読み出さない（6章・9.1）
+- 空き状況は、DB から部屋・時刻と「本人のものか」だけを読む。予約した人の番号・名前や件名は、
+  そもそも読み出さない（6章・9.1）
 - 管理者にも、今は一般の利用者と同じ画面を見せる
 - 変更（change）と取り消し（cancel）は、権限の確認がまだないので、ここから呼ばない
 - HTML は templates/ のファイルで作る。拡張子が .html なので、文字は自動でエスケープされる
@@ -17,7 +18,17 @@ from datetime import date, datetime, time, timedelta
 
 import psycopg
 from dotenv import load_dotenv
-from flask import Flask, g, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    flash,
+    g,
+    get_flashed_messages,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError
 from psycopg.conninfo import conninfo_to_dict
@@ -26,9 +37,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from booking_app import db, service
 from booking_app.clock import JST, Clock, SystemClock
 from booking_app.errors import BookingError, SlotTakenError
+from booking_app.rules import SLOT
 
-SLOT = timedelta(minutes=30)
-START_TIMES = [f"{hour:02}:{minute:02}" for hour in range(24) for minute in (0, 30)]
+_SLOT_MINUTES = SLOT // timedelta(minutes=1)
+START_TIMES = [f"{m // 60:02}:{m % 60:02}" for m in range(0, 24 * 60, _SLOT_MINUTES)]
 END_TIMES = START_TIMES[1:] + ["24:00"]
 
 
@@ -90,8 +102,13 @@ def create_app(
     def today() -> date:
         return clock.now().astimezone(JST).date()
 
-    def day_page(user: tuple[int, str], day: date, *, errors=(), form=None, status: int = 200):
-        """1日の空き状況と、予約の入力欄。form は、断ったときに入力を残すためのもの。"""
+    def day_page(
+        user: tuple[int, str], day: date, *, notices=(), errors=(), form=None, status: int = 200
+    ):
+        """1日の空き状況と、予約の入力欄。
+
+        notices は、予約したことの知らせ。form は、断ったときに入力を残すためのもの。
+        """
         rooms = _rooms(connection())
         page = render_template(
             "day.html",
@@ -100,9 +117,10 @@ def create_app(
             previous_day=day - timedelta(days=1),
             next_day=day + timedelta(days=1),
             rooms=rooms,
-            rows=_slot_rows(connection(), rooms, day),
+            rows=_slot_rows(connection(), rooms, day, user[0]),
             start_times=START_TIMES,
             end_times=END_TIMES,
+            notices=notices,
             errors=errors,
             form=form or {},
         )
@@ -133,12 +151,14 @@ def create_app(
         user = current_user()
         if user is None:
             return redirect(url_for("login"))
+        # 予約したことの知らせは、読み出すと消えるので、一度だけ出る（9.4）
+        notices = get_flashed_messages()
         if "date" not in request.args:
-            return day_page(user, today())
+            return day_page(user, today(), notices=notices)
         day = _parse_day(request.args["date"])
         if day is None:
-            return day_page(user, today(), errors=[_BAD_DAY], status=400)
-        return day_page(user, day)
+            return day_page(user, today(), notices=notices, errors=[_BAD_DAY], status=400)
+        return day_page(user, day, notices=notices)
 
     @app.post("/bookings")
     def create_booking():
@@ -152,10 +172,8 @@ def create_app(
             return day_page(user, today(), errors=[_BAD_DAY], form=form, status=400)
 
         errors = []
-        room_id = next(
-            (id_ for id_, _ in _rooms(connection()) if str(id_) == form.get("room_id")), None
-        )
-        if room_id is None:
+        room = next((r for r in _rooms(connection()) if str(r[0]) == form.get("room_id")), None)
+        if room is None:
             errors.append("会議室を選び直してください")
         start_at = _parse_time(day, form.get("start_time", ""))
         if start_at is None:
@@ -166,6 +184,7 @@ def create_app(
         if errors:
             return day_page(user, day, errors=errors, form=form, status=400)
 
+        room_id, room_name = room
         try:
             service.book(
                 connection(),
@@ -180,6 +199,8 @@ def create_app(
             return day_page(user, day, errors=[str(e)], form=form, status=409)
         except BookingError as e:
             return day_page(user, day, errors=[str(e)], form=form, status=400)
+        # 次に開く画面で一度だけ伝える。時刻は、上で読めることを確かめた入力をそのまま使う（24:00 も）
+        flash(f"予約しました：{room_name} {form['start_time']}〜{form['end_time']}")
         return redirect(url_for("show_day", date=day.isoformat()), 303)
 
     @app.errorhandler(CSRFError)
@@ -246,24 +267,29 @@ def _rooms(conn: psycopg.Connection) -> list[tuple[int, str]]:
 
 
 def _slot_rows(
-    conn: psycopg.Connection, rooms: list[tuple[int, str]], day: date
-) -> list[tuple[str, list[tuple[int, bool]]]]:
-    """その日の48枠を、（開始時刻, 部屋ごとの（部屋の番号, 埋まっているか））の並びで返す。"""
+    conn: psycopg.Connection, rooms: list[tuple[int, str]], day: date, user_id: int
+) -> list[tuple[str, list[tuple[int, bool | None]]]]:
+    """その日のすべての枠を、（開始時刻, 部屋ごとの（部屋の番号, 予約））の並びで返す。
+
+    予約は、user_id の人のものなら True、他人のものなら False、空いていれば None。
+    """
     day_start = datetime.combine(day, time(0), tzinfo=JST)
     bookings = conn.execute(
         """
-        SELECT room_id, start_at, end_at FROM bookings
+        SELECT room_id, start_at, end_at, user_id = %s AS is_mine FROM bookings
         WHERE status = 'active' AND start_at < %s AND end_at > %s
         """,
-        (day_start + timedelta(days=1), day_start),
+        (user_id, day_start + timedelta(days=1), day_start),
     ).fetchall()
 
     rows = []
     for i, label in enumerate(START_TIMES):
         slot_start = day_start + SLOT * i
         slot_end = slot_start + SLOT
-        taken_rooms = {
-            room_id for room_id, start, end in bookings if start < slot_end and end > slot_start
+        is_mine_by_room = {
+            room_id: is_mine
+            for room_id, start, end, is_mine in bookings
+            if start < slot_end and end > slot_start
         }
-        rows.append((label, [(room_id, room_id in taken_rooms) for room_id, _ in rooms]))
+        rows.append((label, [(room_id, is_mine_by_room.get(room_id)) for room_id, _ in rooms]))
     return rows

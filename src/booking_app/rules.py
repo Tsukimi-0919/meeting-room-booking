@@ -19,6 +19,9 @@ from booking_app.errors import (
     StartInPastError,
 )
 
+# 予約の1枠の長さ（8章）。画面の枠や選択肢も、この値から作る
+SLOT = timedelta(minutes=30)
+
 
 def check_new_booking(*, now: datetime, start_at: datetime, end_at: datetime, title: str) -> None:
     """予約を作るときの決まりを調べ、破っていれば、その理由のエラーを出す。
@@ -29,7 +32,7 @@ def check_new_booking(*, now: datetime, start_at: datetime, end_at: datetime, ti
     _check_half_hour_unit(start_at, end_at)
     _check_end_after_start(start_at, end_at)
     _check_same_day(start_at, end_at)
-    _check_start_not_past(now, start_at)
+    _check_start_slot_not_over(now, start_at)
 
 
 def _check_title(title: str) -> None:
@@ -41,7 +44,8 @@ def _check_title(title: str) -> None:
 def _check_half_hour_unit(start_at: datetime, end_at: datetime) -> None:
     for value in (start_at, end_at):
         local = value.astimezone(JST)
-        if local.minute % 30 != 0 or local.second != 0 or local.microsecond != 0:
+        day_start = datetime.combine(local.date(), time(0), tzinfo=JST)
+        if (local - day_start) % SLOT != timedelta(0):
             raise NotHalfHourUnitError("開始と終了は、30分単位で指定してください")
 
 
@@ -61,7 +65,7 @@ def _check_same_day(start_at: datetime, end_at: datetime) -> None:
         raise CrossesDayError("日をまたぐ予約はできません")
 
 
-def _check_start_not_past(now: datetime, start_at: datetime) -> None:
-    # 開始時刻ちょうどなら予約できる（7章）
-    if start_at < now:
-        raise StartInPastError("開始時刻を過ぎているため、予約できません")
+def _check_start_slot_not_over(now: datetime, start_at: datetime) -> None:
+    # 今やっている枠は、途中からでも予約できる。枠の終わりちょうどからは「もう終わった」とする（7章）
+    if start_at + SLOT <= now:
+        raise StartInPastError("開始時刻の枠がもう終わっているため、予約できません")
