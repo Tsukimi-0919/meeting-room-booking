@@ -26,4 +26,5 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
-addopts = "-ra"
+# --tb=short：失敗の表示に、関数へ渡した値（接続先とパスワード）を出さない
+addopts = "-ra --tb=short"

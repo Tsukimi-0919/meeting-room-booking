@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -80,7 +80,7 @@ def test_db_url() -> str:
 class Env:
     """1つのテストで使う、DB 接続・時計・架空の利用者と会議室。"""
 
-    url: str
+    url: str = field(repr=False)  # パスワードを含むので、失敗の表示に出さない
     conn: psycopg.Connection
     clock: FixedClock
     user_a: int  # 前提の予約をしている一般の利用者
