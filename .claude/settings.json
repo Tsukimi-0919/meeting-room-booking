@@ -15,7 +15,7 @@
       "PowerShell(git push)",
       "PowerShell(git push *)",
       "Edit(./docs/design.md)",
-      "Edit(./tests/acceptance/**)",
+      "Edit(./tests/acceptance/test_double_booking.py)",
       "Edit(./tests/db/**)",
       "Edit(./tests/conftest.py)",
       "Edit(./.claude/settings.json)"
