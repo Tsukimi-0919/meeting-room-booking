@@ -2,7 +2,8 @@
 
 対象：9.1 の #1, #4, #5 と、3章 #2、6章（誰の操作かはログイン情報から判断する）、
       11章（ログイン、ほかのサイトから勝手に操作を送らせる攻撃＝CSRF への対策）。
-      9.2 の #4, #15, #22 は、画面から送ったときの受け取り方と伝え方だけ
+      9.4 の #1, #2（自分の予約の見分け方と、予約したことの伝え方）。
+      9.2 の #4, #15, #22, #23 は、画面から送ったときの受け取り方と伝え方だけ
       （決まりそのものは test_booking_create_rules.py で確かめる）。
 入口：画面と同じ通り道（HTTP）で送る（9.3）。
 時計：ふだんは試験日の前日 9:00。過去の日のテストだけ、試験日の7日後に進める。
@@ -15,7 +16,9 @@
 - start_time と end_time は選ぶ形（select）。開始は 00:00〜23:30、終了は 00:30〜24:00 の30分ごと
 - 空き状況の枠は、部屋ごとに 0:00 から30分ずつ48個。それぞれの要素に次の目印を付ける
     data-room-id="1" data-date="2027-01-15" data-start="10:00" data-status="taken"（空きは "free"）
+  自分の予約の枠も "taken" で、枠の文字は、自分の予約が「あなたの予約」、他人の予約が「予約あり」
 - 断る理由は、role="alert" を付けた要素に書く
+- 「予約しました」と会議室・開始・終了は、role="status" を付けた要素に書く
 - 入力の間違いは 400、埋まっているときは 409 を返す。ログインしていないときは /login へ移す
 """
 
@@ -37,12 +40,19 @@ PASSWORD_A = "fictional-password-a"
 PASSWORD_B = "fictional-password-b"
 SECRET_KEY = "fictional-secret-key-for-tests"
 
+LOGIN_A = "test_user_a"
 LOGIN_B = "test_user_b"
 # 利用者A の、B に見えてはいけない情報（conftest.py の架空データ）
 SECRETS_OF_A = {
     "名前": "テスト利用者A",
     "ログイン名": "test_user_a",
     "件名": "定例ミーティング（架空）",
+}
+# 利用者B の、A に見えてはいけない情報
+SECRETS_OF_B = {
+    "名前": "テスト利用者B",
+    "ログイン名": "test_user_b",
+    "件名": "読書会（架空）",
 }
 TITLE = "企画打ち合わせ（架空）"
 
@@ -76,6 +86,7 @@ class Page:
 
     slots: list[Slot] = field(default_factory=list)
     alert: str = ""
+    notice: str = ""  # 予約したことを伝える要素（role="status"）の文字
     inputs: dict[str, str] = field(default_factory=dict)  # 入力欄の名前 → 値
     options: dict[str, list[Option]] = field(default_factory=dict)  # 選ぶ形の入力欄の名前 → 選択肢
     text: str = ""
@@ -88,8 +99,8 @@ class _PageParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.page = Page()
-        # 今いる要素を、外側から順に並べたもの：(タグ, 枠, 断る理由の要素か)
-        self._open: list[tuple[str, Slot | None, bool]] = []
+        # 今いる要素を、外側から順に並べたもの：(タグ, 枠, role の値)
+        self._open: list[tuple[str, Slot | None, str]] = []
         self._select: list[Option] | None = None  # 今いる「選ぶ形の入力欄」の選択肢
         self._option: Option | None = None  # 今いる選択肢
 
@@ -107,7 +118,7 @@ class _PageParser(HTMLParser):
             slot = Slot(int(a["data-room-id"]), a["data-date"], a["data-start"], a["data-status"])
             self.page.slots.append(slot)
         if tag not in self.VOID:
-            self._open.append((tag, slot, a.get("role") == "alert"))
+            self._open.append((tag, slot, a.get("role", "")))
 
     def handle_endtag(self, tag):
         if tag in {"option", "select"}:
@@ -125,8 +136,10 @@ class _PageParser(HTMLParser):
         self.page.text += data
         if self._option is not None:
             self._option.text += data
-        if any(is_alert for _, _, is_alert in self._open):
+        if any(role == "alert" for _, _, role in self._open):
             self.page.alert += data
+        if any(role == "status" for _, _, role in self._open):
+            self.page.notice += data
         for _, slot, _ in self._open:
             if slot is not None:
                 slot.text += data
@@ -137,6 +150,7 @@ def read_page(response) -> Page:
     parser.feed(response.get_data(as_text=True))
     parser.close()
     parser.page.alert = parser.page.alert.strip()
+    parser.page.notice = parser.page.notice.strip()
     return parser.page
 
 
@@ -191,6 +205,15 @@ def as_b(app, env):
     return client
 
 
+@pytest.fixture
+def as_a(app, env):
+    """利用者A としてログインしたブラウザ。"""
+    client = app.test_client()
+    log_in(client, LOGIN_A, PASSWORD_A)
+    assert client.get(availability_path(env)).status_code == 200, "A でログインできていません"
+    return client
+
+
 def test_day(env) -> str:
     return env.at(0).date().isoformat()
 
@@ -242,12 +265,16 @@ def assert_room_slots(page: Page, env, room_id: int, taken: set[str]) -> None:
 
 def assert_no_secrets_of_a(response) -> None:
     """画面に見える部分だけでなく、返ってきたデータ全体に A の情報がないこと。"""
+    assert_no_secrets(response, "A", SECRETS_OF_A)
+
+
+def assert_no_secrets(response, owner: str, secrets: dict[str, str]) -> None:
     raw = str(response.headers) + response.get_data(as_text=True)
-    for label, secret in SECRETS_OF_A.items():
+    for label, secret in secrets.items():
         # HTML や JavaScript のデータとして、別の書き方で入っている場合も見つける
         escaped = json.dumps(secret)[1:-1]
         found = secret in raw or secret in html.unescape(raw) or escaped.lower() in raw.lower()
-        assert not found, f"返ってきたデータに、A の{label}が入っています"
+        assert not found, f"返ってきたデータに、{owner} の{label}が入っています"
 
 
 def assert_asked_to_log_in(client, response) -> None:
@@ -309,6 +336,58 @@ def test_9_1_05_関連_ログインしていないと予約を送っても作ら
 
     assert all_bookings(env) == []
     assert_asked_to_log_in(anonymous, response)
+
+
+# ---------------------------------------------------------------- 自分の予約の見分け方（9.4 #1）
+
+
+@pytest.fixture
+def bookings_of_a_and_b(env, base_booking) -> None:
+    """A：会議室A 10:00〜11:00 と 会議室B 13:00〜14:00 ／ B：会議室A 13:00〜14:00
+    同じ時刻に、別の部屋で A と B の予約を置く（時刻だけで見分ける間違いを見つけるため）"""
+    for room_id, user_id, title in [
+        (env.room_b, env.user_a, SECRETS_OF_A["件名"]),
+        (env.room_a, env.user_b, SECRETS_OF_B["件名"]),
+    ]:
+        env.insert_booking(
+            room_id=room_id,
+            user_id=user_id,
+            start_at=env.at(13, 0),
+            end_at=env.at(14, 0),
+            title=title,
+        )
+
+
+def assert_slot_texts(env, response, *, text_for_a: str, text_for_b: str) -> None:
+    """A の予約の枠には text_for_a、B の予約の枠には text_for_b だけが出ていること。"""
+    assert response.status_code == 200
+    page = read_page(response)
+    assert_room_slots(page, env, env.room_a, taken={"10:00", "10:30", "13:00", "13:30"})
+    assert_room_slots(page, env, env.room_b, taken={"13:00", "13:30"})
+    assert {(s.room_id, s.start): s.text.strip() for s in page.slots if s.status == "taken"} == {
+        (env.room_a, "10:00"): text_for_a,
+        (env.room_a, "10:30"): text_for_a,
+        (env.room_b, "13:00"): text_for_a,
+        (env.room_b, "13:30"): text_for_a,
+        (env.room_a, "13:00"): text_for_b,
+        (env.room_a, "13:30"): text_for_b,
+    }
+
+
+def test_9_4_01_自分の予約と他人の予約を見分けられる(env, bookings_of_a_and_b, as_b):
+    """9.4 #1：B で見る → B の枠は「あなたの予約」、A の枠は「予約あり」。A の名前・ログイン名・件名はない"""
+    response = as_b.get(availability_path(env))
+
+    assert_slot_texts(env, response, text_for_a="予約あり", text_for_b="あなたの予約")
+    assert_no_secrets_of_a(response)
+
+
+def test_9_4_01_別の人でログインすると逆に見える(env, bookings_of_a_and_b, as_a):
+    """9.4 #1：同じ予約を A で見る → A の枠は「あなたの予約」、B の枠は「予約あり」。B の情報はない"""
+    response = as_a.get(availability_path(env))
+
+    assert_slot_texts(env, response, text_for_a="あなたの予約", text_for_b="予約あり")
+    assert_no_secrets(response, "B", SECRETS_OF_B)
 
 
 # ---------------------------------------------------------------- ログイン（11章）
@@ -447,15 +526,97 @@ def test_9_2_22_件名が空なら断り件名を直すことを伝える(env, a
     assert "開始" not in alert and "終了" not in alert, "間違っていない項目まで、直すように書かれています"
 
 
-def test_9_2_04_開始時刻が過去なら断り過ぎていることを伝える(env, as_b):
-    """9.2 #4：10:01 に、10:00 開始の予約を送る → 断り、開始時刻を過ぎていると伝える。予約は増えない"""
-    env.clock.set(env.at(10, 1))
+def test_9_2_04_もう終わった枠なら断り終わっていることを伝える(env, as_b):
+    """9.2 #4：10:30 ちょうどに、10:00 開始の予約を送る
+    → 断り、開始時刻の枠がもう終わっていることを伝える。予約は増えない"""
+    env.clock.set(env.at(10, 30))
 
     response = send_booking(as_b, env)
 
     assert all_bookings(env) == []
     assert response.status_code == 400
-    assert "開始時刻を過ぎ" in read_page(response).alert
+    alert = read_page(response).alert
+    assert "開始時刻" in alert
+    assert "枠" in alert and "終わっ" in alert, "開始時刻の枠が終わっていることが伝えられていません"
+
+
+def test_9_2_23_画面から今やっている枠を途中からでも予約できる(env, as_b):
+    """9.2 #23：10:01 に、10:00 開始の予約を送る → 予約できる"""
+    env.clock.set(env.at(10, 1))
+
+    response = send_booking(as_b, env)
+
+    assert_created_as_b(env, response)
+
+
+# ---------------------------------------------------------------- 予約したことの伝え方（9.4 #2）
+
+BOOKED = "予約しました"
+
+
+@pytest.mark.parametrize(
+    ("room_name", "other_room_name", "start_time", "end_time"),
+    [
+        pytest.param("会議室A", "会議室B", "10:00", "11:00", id="ふつうの予約"),
+        pytest.param("会議室B", "会議室A", "23:30", "24:00", id="24時終了"),
+    ],
+)
+def test_9_4_02_予約した後に一度だけ予約の内容を伝える(
+    env, as_b, room_name, other_room_name, start_time, end_time
+):
+    """9.4 #2：予約する → 「予約しました」と、会議室・開始・終了が出る。画面を開き直すと、もう出ない"""
+    room_id = {"会議室A": env.room_a, "会議室B": env.room_b}[room_name]
+    response = send_booking(
+        as_b, env, room_id=str(room_id), start_time=start_time, end_time=end_time
+    )
+    assert len(all_bookings(env)) == 1
+    assert response.status_code in (302, 303)
+
+    first = as_b.get(response.location)
+    assert first.status_code == 200
+    notice = read_page(first).notice
+    assert BOOKED in notice
+    assert room_name in notice and other_room_name not in notice
+    assert start_time in notice and end_time in notice
+    assert notice.index(start_time) < notice.index(end_time), "開始と終了の順が逆です"
+
+    again = as_b.get(response.location)
+    assert again.status_code == 200
+    assert_room_slots(read_page(again), env, room_id, taken=slots_between(start_time, end_time))
+    assert BOOKED not in again.get_data(as_text=True)
+
+
+def slots_between(start_time: str, end_time: str) -> set[str]:
+    return {start for start in ALL_STARTS if start_time <= start < end_time}
+
+
+@pytest.mark.parametrize("reason", ["件名が空", "もう終わった枠", "埋まっている枠"])
+def test_9_4_02_断られたときは予約しましたと出さない(env, as_b, reason):
+    """9.4 #2 に関連：断られた → 返ってきた画面にも、その後に開いた画面にも「予約しました」は出ない"""
+    changes = {}
+    if reason == "件名が空":
+        changes = {"title": ""}
+    elif reason == "もう終わった枠":
+        env.clock.set(env.at(10, 30))
+    else:
+        env.insert_booking(
+            room_id=env.room_a,
+            user_id=env.user_a,
+            start_at=env.at(10, 0),
+            end_at=env.at(11, 0),
+            title=SECRETS_OF_A["件名"],
+        )
+    before = all_bookings(env)
+
+    response = send_booking(as_b, env, **changes)
+
+    assert all_bookings(env) == before
+    assert response.status_code == (409 if reason == "埋まっている枠" else 400)
+    assert read_page(response).alert
+    assert BOOKED not in response.get_data(as_text=True)
+    after = as_b.get(availability_path(env))
+    assert after.status_code == 200
+    assert BOOKED not in after.get_data(as_text=True)
 
 
 def test_3章_埋まっている枠は断り最新の空き状況を見せる(env, as_b):
